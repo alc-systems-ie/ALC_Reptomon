@@ -33,10 +33,17 @@ private:
 
   volatile bool m_button_pressed { false };
 
-  // Timing counters.
+  // Timing counters (seconds).
   uint32_t m_sample_elapsed_s { 0 };
   uint32_t m_hub_elapsed_s { 0 };
   uint32_t m_battery_elapsed_s { 0 };
+  uint8_t m_sample_age_s { 0 };
+  uint32_t m_buffer_time_s { 0 };
+
+  // Hub window state.
+  bool m_hub_window_active { false };
+  uint8_t m_hub_window_elapsed_s { 0 };
+  static constexpr uint8_t M_HUB_WINDOW_DURATION_S { 30 };
 
   static constexpr uint32_t M_SAMPLE_INTERVAL_S { 120 };
   static constexpr uint32_t M_HUB_WINDOW_INTERVAL_S { 900 };

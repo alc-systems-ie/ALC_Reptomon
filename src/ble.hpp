@@ -52,6 +52,7 @@ public:
   int StartBeacon();
   int StopBeacon();
   int UpdateBeaconPayload(const ClimateReading& climate, const BatteryReading& battery);
+  int UpdateSampleAge(uint8_t age_s);
 
   void SetConfig(Config* config) { m_config = config; }
   int StartSetupMode();

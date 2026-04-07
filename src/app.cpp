@@ -50,6 +50,24 @@ void App::Run()
     m_hub_elapsed_s += M_TICK_INTERVAL_S;
     m_battery_elapsed_s += M_TICK_INTERVAL_S;
 
+    // Increment sample age for beacon freshness indicator.
+    if (m_sample_age_s < 255) {
+      m_sample_age_s++;
+      m_ble.UpdateSampleAge(m_sample_age_s);
+    }
+
+    // Hub window timeout — non-blocking 1s tick.
+    if (m_hub_window_active) {
+      m_hub_window_elapsed_s++;
+      if (m_hub_window_elapsed_s >= M_HUB_WINDOW_DURATION_S) {
+        m_ble.StopHubWindow();
+        m_reading_count = 0;
+        m_hub_window_active = false;
+        LOG_INF("Hub window closed.");
+      }
+      continue; // Skip other timing during hub window.
+    }
+
     // Climate sample every 2 minutes.
     if (m_sample_elapsed_s >= M_SAMPLE_INTERVAL_S) {
       m_sample_elapsed_s = 0;
@@ -75,14 +93,8 @@ void App::Run()
       m_ble.SetSensorBuffer(m_reading_buffer, m_reading_timestamps,
         m_reading_count);
       m_ble.StartHubWindow();
-
-      // Wait for hub window to complete (30s timeout or connection).
-      k_sleep(K_SECONDS(30));
-      m_ble.StopHubWindow();
-
-      // Clear buffer after hub window.
-      m_reading_count = 0;
-      LOG_INF("Hub window closed.");
+      m_hub_window_active = true;
+      m_hub_window_elapsed_s = 0;
     }
   }
 }
@@ -95,6 +107,7 @@ void App::OnButtonPress()
 void App::takeSample()
 {
   m_latest_climate = m_climate.Read();
+  m_sample_age_s = 0;
 }
 
 void App::bufferReading()
@@ -103,20 +116,26 @@ void App::bufferReading()
     // Shift buffer — drop oldest reading.
     for (uint8_t i { 0 }; i < M_MAX_BUFFERED_READINGS - 1; i++) {
       m_reading_buffer[i] = m_reading_buffer[i + 1];
-      m_reading_timestamps[i] = m_reading_timestamps[i + 1];
     }
     m_reading_count = M_MAX_BUFFERED_READINGS - 1;
+    // Recalculate timestamps relative to first entry.
+    uint16_t base { m_reading_timestamps[1] };
+    for (uint8_t i { 0 }; i < m_reading_count; i++) {
+      m_reading_timestamps[i] = m_reading_timestamps[i + 1] - base;
+    }
   }
 
   m_reading_buffer[m_reading_count] = m_latest_climate;
-  m_reading_timestamps[m_reading_count] =
-    static_cast<uint16_t>(m_reading_count * M_SAMPLE_INTERVAL_S);
+  m_reading_timestamps[m_reading_count] = static_cast<uint16_t>(m_buffer_time_s);
   m_reading_count++;
+  m_buffer_time_s += M_SAMPLE_INTERVAL_S;
 }
 
 void App::enterSetupMode()
 {
   LOG_INF("Entering setup mode.");
+  m_ble.StopHubWindow();
+  m_hub_window_active = false;
   m_ble.StopBeacon();
   m_ble.StartSetupMode();
 

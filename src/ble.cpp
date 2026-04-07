@@ -29,11 +29,6 @@ constexpr uint8_t M_FW_VERSION { 0x01 }; // v0.1
 // Beacon advertising interval: 1 second (1600 × 0.625ms).
 constexpr uint32_t M_BEACON_ADV_INTERVAL { 1600 };
 
-// Scan response: device name.
-const struct bt_data M_SCAN_RESPONSE[] {
-  BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
-};
-
 // Config characteristic payload — packed for BLE transfer.
 struct __packed ConfigPayload {
   char name[16];
@@ -95,8 +90,16 @@ int Ble::updateAdvData()
       sizeof(m_beacon_data)),
   };
 
+  // Use user-configured name if available, otherwise Kconfig default.
+  const char* name { (m_config != nullptr) ? m_config->Get().name : CONFIG_BT_DEVICE_NAME };
+  uint8_t name_len { static_cast<uint8_t>(strlen(name)) };
+
+  const struct bt_data sd[] {
+    BT_DATA(BT_DATA_NAME_COMPLETE, name, name_len),
+  };
+
   int result { bt_le_ext_adv_set_data(m_beacon_adv, ad, ARRAY_SIZE(ad),
-    M_SCAN_RESPONSE, ARRAY_SIZE(M_SCAN_RESPONSE)) };
+    sd, ARRAY_SIZE(sd)) };
   if (result < 0) {
     LOG_ERR("Beacon adv data set failed: %d!", result);
     return result;
@@ -169,6 +172,12 @@ int Ble::UpdateBeaconPayload(const ClimateReading& climate, const BatteryReading
   m_beacon_data.battery_mv = battery.voltage_mv;
   m_beacon_data.sample_age_s = 0;
 
+  return updateAdvData();
+}
+
+int Ble::UpdateSampleAge(uint8_t age_s)
+{
+  m_beacon_data.sample_age_s = age_s;
   return updateAdvData();
 }
 
