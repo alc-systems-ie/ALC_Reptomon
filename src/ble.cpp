@@ -22,7 +22,7 @@ constexpr uint8_t M_FW_VERSION { 0x01 }; // v0.1
 constexpr uint32_t M_BEACON_ADV_INTERVAL { 1600 };
 
 // Scan response: device name.
-const struct bt_data s_scan_response[] {
+const struct bt_data M_SCAN_RESPONSE[] {
   BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 } // namespace
@@ -62,17 +62,17 @@ int Ble::createBeaconAdv()
 
 int Ble::updateAdvData()
 {
-  static const uint8_t s_flags[] { BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR };
+  static const uint8_t M_FLAGS[] { BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR };
 
   const struct bt_data ad[] {
-    BT_DATA(BT_DATA_FLAGS, s_flags, sizeof(s_flags)),
+    BT_DATA(BT_DATA_FLAGS, M_FLAGS, sizeof(M_FLAGS)),
     BT_DATA(BT_DATA_MANUFACTURER_DATA,
       reinterpret_cast<const uint8_t*>(&m_beacon_data),
       sizeof(m_beacon_data)),
   };
 
   int result { bt_le_ext_adv_set_data(m_beacon_adv, ad, ARRAY_SIZE(ad),
-    s_scan_response, ARRAY_SIZE(s_scan_response)) };
+    M_SCAN_RESPONSE, ARRAY_SIZE(M_SCAN_RESPONSE)) };
   if (result < 0) {
     LOG_ERR("Beacon adv data set failed: %d!", result);
     return result;

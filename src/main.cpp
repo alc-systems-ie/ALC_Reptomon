@@ -42,13 +42,19 @@ int main()
     return result;
   }
 
-  ble.UpdateBeaconPayload(cr, br);
+  result = ble.UpdateBeaconPayload(cr, br);
+  if (result < 0) {
+    LOG_ERR("Beacon payload update failed: %d!", result);
+  }
 
   // Temporary: update every 2 minutes.
   while (true) {
     k_sleep(K_SECONDS(120));
     cr = climate.Read();
-    ble.UpdateBeaconPayload(cr, br);
+    result = ble.UpdateBeaconPayload(cr, br);
+    if (result < 0) {
+      LOG_ERR("Beacon payload update failed: %d!", result);
+    }
   }
 
   return 0;
