@@ -487,7 +487,7 @@ int Ble::sendSensorData(struct bt_conn* conn)
     memcpy(&payload[pos], &m_sensor_timestamps[i], sizeof(uint16_t));
     memcpy(&payload[pos + 2], &m_sensor_readings[i].temp_cx100, sizeof(int16_t));
     memcpy(&payload[pos + 4], &m_sensor_readings[i].humidity_pctx100, sizeof(uint16_t));
-    payload[pos + 6] = 0; // battery_soc — populated by caller if available.
+    payload[pos + 6] = m_beacon_data.battery_soc;
   }
 
   int result { bt_gatt_notify_uuid(conn, BT_UUID_REPTOMON_SENSOR_DATA,
