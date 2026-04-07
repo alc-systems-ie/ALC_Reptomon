@@ -8,4 +8,5 @@ target_sources(app PRIVATE
   src/climate.cpp
   src/battery.cpp
   src/ble.cpp
+  src/config.cpp
 )

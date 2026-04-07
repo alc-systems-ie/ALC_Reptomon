@@ -4,6 +4,7 @@
 #include "climate.hpp"
 #include "battery.hpp"
 #include "ble.hpp"
+#include "config.hpp"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -11,8 +12,19 @@ int main()
 {
   LOG_INF("Reptomon v0.1.0 boot.");
 
+  alc::Config config;
+  int result { config.Init() };
+  if (result < 0) {
+    LOG_ERR("Config init failed: %d!", result);
+    return result;
+  }
+
+  LOG_INF("Provisioned: %s, hub_mode: %d",
+    config.IsProvisioned() ? "yes" : "no",
+    config.Get().hub_mode);
+
   alc::Climate climate;
-  int result { climate.Init() };
+  result = climate.Init();
   if (result < 0) {
     LOG_ERR("Climate init failed: %d!", result);
     return result;
