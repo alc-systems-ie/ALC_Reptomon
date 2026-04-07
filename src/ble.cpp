@@ -304,6 +304,24 @@ int Ble::StopSetupMode()
   return 0;
 }
 
+int Ble::StartHubWindow()
+{
+  LOG_INF("Hub window start (stub).");
+  return 0;
+}
+
+int Ble::StopHubWindow()
+{
+  LOG_INF("Hub window stop (stub).");
+  return 0;
+}
+
+void Ble::SetSensorBuffer(const ClimateReading* readings,
+  const uint16_t* timestamps, uint8_t count)
+{
+  LOG_INF("Sensor buffer set: %u readings (stub).", count);
+}
+
 } // namespace alc
 
 // Connection callbacks and GATT service — must have C linkage for linker sections.

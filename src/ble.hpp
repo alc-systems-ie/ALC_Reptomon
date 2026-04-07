@@ -58,6 +58,11 @@ public:
   int StopSetupMode();
   bool IsInSetupMode() const { return m_in_setup_mode; }
 
+  int StartHubWindow();
+  int StopHubWindow();
+  void SetSensorBuffer(const ClimateReading* readings,
+    const uint16_t* timestamps, uint8_t count);
+
   static Ble* GetInstance() { return s_instance; }
 
   // GATT callbacks — public for C linkage wrappers.

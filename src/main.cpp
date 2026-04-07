@@ -6,17 +6,20 @@
 #include "battery.hpp"
 #include "ble.hpp"
 #include "config.hpp"
+#include "app.hpp"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
 namespace {
 const struct gpio_dt_spec s_button = GPIO_DT_SPEC_GET(DT_ALIAS(setup_button), gpios);
 struct gpio_callback s_button_cb_data;
-volatile bool s_button_pressed { false };
+alc::App* s_app { nullptr };
 
 void buttonCallback(const struct device* dev, struct gpio_callback* cb, uint32_t pins)
 {
-  s_button_pressed = true;
+  if (s_app != nullptr) {
+    s_app->OnButtonPress();
+  }
 }
 
 int initButton()
@@ -96,43 +99,16 @@ int main()
     }
   }
 
-  // Normal operation — start beacon.
-  alc::ClimateReading cr { climate.Read() };
-  alc::BatteryReading br { battery.Read() };
+  // Normal operation — App handles everything.
+  alc::App app(config, climate, battery, ble);
+  s_app = &app;
 
-  result = ble.StartBeacon();
+  result = app.Init();
   if (result < 0) {
-    LOG_ERR("Beacon start failed: %d!", result);
+    LOG_ERR("App init failed: %d!", result);
     return result;
   }
 
-  result = ble.UpdateBeaconPayload(cr, br);
-  if (result < 0) {
-    LOG_ERR("Beacon payload update failed: %d!", result);
-  }
-
-  LOG_INF("Normal mode — beacon active, hub_mode=%d", config.Get().hub_mode);
-
-  while (true) {
-    // Check for button press → enter setup mode.
-    if (s_button_pressed) {
-      s_button_pressed = false;
-      LOG_INF("Button pressed — entering setup mode.");
-      ble.StopBeacon();
-      ble.StartSetupMode();
-
-      while (true) {
-        k_sleep(K_FOREVER);
-      }
-    }
-
-    k_sleep(K_SECONDS(120));
-    cr = climate.Read();
-    result = ble.UpdateBeaconPayload(cr, br);
-    if (result < 0) {
-      LOG_ERR("Beacon payload update failed: %d!", result);
-    }
-  }
-
+  app.Run(); // Never returns.
   return 0;
 }
