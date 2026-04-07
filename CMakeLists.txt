@@ -6,4 +6,5 @@ project(alc_reptomon)
 target_sources(app PRIVATE
   src/main.cpp
   src/climate.cpp
+  src/battery.cpp
 )
