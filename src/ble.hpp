@@ -3,11 +3,35 @@
 #include <cstdint>
 
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
 
 #include "climate.hpp"
 #include "battery.hpp"
+#include "config.hpp"
 
 namespace alc {
+
+// Reptomon GATT service UUIDs (128-bit custom base).
+#define BT_UUID_REPTOMON_SVC_VAL \
+  BT_UUID_128_ENCODE(0x4a1c0000, 0x7265, 0x7074, 0x6f6e, 0x000000000000ULL)
+#define BT_UUID_REPTOMON_SVC     BT_UUID_DECLARE_128(BT_UUID_REPTOMON_SVC_VAL)
+
+#define BT_UUID_REPTOMON_CONFIG_VAL \
+  BT_UUID_128_ENCODE(0x4a1c0001, 0x7265, 0x7074, 0x6f6e, 0x000000000000ULL)
+#define BT_UUID_REPTOMON_CONFIG  BT_UUID_DECLARE_128(BT_UUID_REPTOMON_CONFIG_VAL)
+
+#define BT_UUID_REPTOMON_AUTH_CHALLENGE_VAL \
+  BT_UUID_128_ENCODE(0x4a1c0002, 0x7265, 0x7074, 0x6f6e, 0x000000000000ULL)
+#define BT_UUID_REPTOMON_AUTH_CHALLENGE BT_UUID_DECLARE_128(BT_UUID_REPTOMON_AUTH_CHALLENGE_VAL)
+
+#define BT_UUID_REPTOMON_AUTH_RESPONSE_VAL \
+  BT_UUID_128_ENCODE(0x4a1c0003, 0x7265, 0x7074, 0x6f6e, 0x000000000000ULL)
+#define BT_UUID_REPTOMON_AUTH_RESPONSE BT_UUID_DECLARE_128(BT_UUID_REPTOMON_AUTH_RESPONSE_VAL)
+
+#define BT_UUID_REPTOMON_SENSOR_DATA_VAL \
+  BT_UUID_128_ENCODE(0x4a1c0004, 0x7265, 0x7074, 0x6f6e, 0x000000000000ULL)
+#define BT_UUID_REPTOMON_SENSOR_DATA BT_UUID_DECLARE_128(BT_UUID_REPTOMON_SENSOR_DATA_VAL)
 
 // Advertising payload — manufacturer-specific data.
 struct __packed BeaconPayload {
@@ -29,9 +53,29 @@ public:
   int StopBeacon();
   int UpdateBeaconPayload(const ClimateReading& climate, const BatteryReading& battery);
 
+  void SetConfig(Config* config) { m_config = config; }
+  int StartSetupMode();
+  int StopSetupMode();
+  bool IsInSetupMode() const { return m_in_setup_mode; }
+
+  static Ble* GetInstance() { return s_instance; }
+
+  // GATT callbacks — public for C linkage wrappers.
+  static ssize_t configRead(struct bt_conn* conn,
+    const struct bt_gatt_attr* attr, void* buf,
+    uint16_t len, uint16_t offset);
+  static ssize_t configWrite(struct bt_conn* conn,
+    const struct bt_gatt_attr* attr, const void* buf,
+    uint16_t len, uint16_t offset, uint8_t flags);
+
 private:
   struct bt_le_ext_adv* m_beacon_adv { nullptr };
   BeaconPayload m_beacon_data {};
+  Config* m_config { nullptr };
+  struct bt_le_ext_adv* m_setup_adv { nullptr };
+  bool m_in_setup_mode { false };
+
+  static Ble* s_instance;
 
   int createBeaconAdv();
   int updateAdvData();

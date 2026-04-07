@@ -44,6 +44,8 @@ int main()
     return result;
   }
 
+  ble.SetConfig(&config);
+
   // Take initial reading and start beacon.
   alc::ClimateReading cr { climate.Read() };
   alc::BatteryReading br { battery.Read() };

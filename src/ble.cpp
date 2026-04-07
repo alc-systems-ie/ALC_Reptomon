@@ -1,12 +1,19 @@
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gap.h>
+#include <zephyr/bluetooth/gatt.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/reboot.h>
+
+#include <string.h>
 
 #include "ble.hpp"
 
 LOG_MODULE_REGISTER(ble, LOG_LEVEL_INF);
 
 namespace alc {
+
+Ble* Ble::s_instance { nullptr };
 
 namespace {
 // ALC company ID — use 0xFFFF (test ID) until SIG registration.
@@ -25,10 +32,26 @@ constexpr uint32_t M_BEACON_ADV_INTERVAL { 1600 };
 const struct bt_data M_SCAN_RESPONSE[] {
   BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
+
+// Config characteristic payload — packed for BLE transfer.
+struct __packed ConfigPayload {
+  char name[16];
+  uint8_t hub_mode;
+};
+
+// Setup mode advertising name.
+constexpr char M_SETUP_ADV_NAME[] { "Reptomon-Setup" };
+
+// Setup mode scan response.
+const struct bt_data M_SETUP_SCAN_RESPONSE[] {
+  BT_DATA(BT_DATA_NAME_COMPLETE, M_SETUP_ADV_NAME, sizeof(M_SETUP_ADV_NAME) - 1),
+};
 } // namespace
 
 int Ble::Init()
 {
+  s_instance = this;
+
   int result { bt_enable(nullptr) };
   if (result < 0) {
     LOG_ERR("BLE enable failed: %d!", result);
@@ -148,4 +171,193 @@ int Ble::UpdateBeaconPayload(const ClimateReading& climate, const BatteryReading
   return updateAdvData();
 }
 
+ssize_t Ble::configRead(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, void* buf,
+  uint16_t len, uint16_t offset)
+{
+  if (s_instance == nullptr || s_instance->m_config == nullptr) {
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  const DeviceConfig& cfg { s_instance->m_config->Get() };
+
+  ConfigPayload payload {};
+  memcpy(payload.name, cfg.name, sizeof(payload.name));
+  payload.hub_mode = cfg.hub_mode ? 1 : 0;
+
+  return bt_gatt_attr_read(conn, attr, buf, len, offset,
+    &payload, sizeof(payload));
+}
+
+ssize_t Ble::configWrite(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, const void* buf,
+  uint16_t len, uint16_t offset, uint8_t flags)
+{
+  if (s_instance == nullptr || s_instance->m_config == nullptr) {
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  if (len != sizeof(ConfigPayload)) {
+    LOG_ERR("Config write: bad length %u, expected %u!", len,
+      static_cast<unsigned>(sizeof(ConfigPayload)));
+    return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+  }
+
+  const auto* payload { static_cast<const ConfigPayload*>(buf) };
+
+  DeviceConfig& cfg { s_instance->m_config->GetMutable() };
+  memcpy(cfg.name, payload->name, sizeof(cfg.name));
+  // Ensure null termination.
+  cfg.name[sizeof(cfg.name) - 1] = '\0';
+  cfg.hub_mode = (payload->hub_mode != 0);
+
+  int result { s_instance->m_config->Save() };
+  if (result < 0) {
+    LOG_ERR("Config save after BLE write failed: %d!", result);
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  LOG_INF("Config updated via BLE: name=\"%s\", hub_mode=%d",
+    cfg.name, cfg.hub_mode);
+
+  return len;
+}
+
+int Ble::StartSetupMode()
+{
+  // Stop beacon if running.
+  int result { StopBeacon() };
+  if (result < 0) {
+    return result;
+  }
+
+  // Create connectable extended advertising set for setup.
+  struct bt_le_adv_param param {
+    .id = BT_ID_DEFAULT,
+    .sid = 1,
+    .secondary_max_skip = 0,
+    .options = BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_EXT_ADV
+      | BT_LE_ADV_OPT_USE_IDENTITY,
+    .interval_min = BT_GAP_ADV_FAST_INT_MIN_2,
+    .interval_max = BT_GAP_ADV_FAST_INT_MAX_2,
+    .peer = nullptr,
+  };
+
+  result = bt_le_ext_adv_create(&param, nullptr, &m_setup_adv);
+  if (result < 0) {
+    LOG_ERR("Setup adv create failed: %d!", result);
+    return result;
+  }
+
+  // Set advertising and scan response data.
+  static const uint8_t M_FLAGS[] { BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR };
+  const struct bt_data ad[] {
+    BT_DATA(BT_DATA_FLAGS, M_FLAGS, sizeof(M_FLAGS)),
+  };
+
+  result = bt_le_ext_adv_set_data(m_setup_adv, ad, ARRAY_SIZE(ad),
+    M_SETUP_SCAN_RESPONSE, ARRAY_SIZE(M_SETUP_SCAN_RESPONSE));
+  if (result < 0) {
+    LOG_ERR("Setup adv data set failed: %d!", result);
+    return result;
+  }
+
+  // Start advertising with no timeout.
+  struct bt_le_ext_adv_start_param start_param {
+    .timeout = 0,
+    .num_events = 0,
+  };
+
+  result = bt_le_ext_adv_start(m_setup_adv, &start_param);
+  if (result < 0) {
+    LOG_ERR("Setup adv start failed: %d!", result);
+    return result;
+  }
+
+  m_in_setup_mode = true;
+  LOG_INF("Setup mode advertising started.");
+  return 0;
+}
+
+int Ble::StopSetupMode()
+{
+  if (m_setup_adv == nullptr) {
+    m_in_setup_mode = false;
+    return 0;
+  }
+
+  int result { bt_le_ext_adv_stop(m_setup_adv) };
+  if (result < 0) {
+    LOG_ERR("Setup adv stop failed: %d!", result);
+    return result;
+  }
+
+  result = bt_le_ext_adv_delete(m_setup_adv);
+  if (result < 0) {
+    LOG_ERR("Setup adv delete failed: %d!", result);
+    return result;
+  }
+
+  m_setup_adv = nullptr;
+  m_in_setup_mode = false;
+  LOG_INF("Setup mode advertising stopped.");
+  return 0;
+}
+
 } // namespace alc
+
+// Connection callbacks and GATT service — must have C linkage for linker sections.
+extern "C" {
+
+static void reptomon_on_connected(struct bt_conn* conn, uint8_t err)
+{
+  if (err) {
+    LOG_ERR("Connection failed: %u!", err);
+    return;
+  }
+  LOG_INF("BLE connected.");
+}
+
+static void reptomon_on_disconnected(struct bt_conn* conn, uint8_t reason)
+{
+  LOG_INF("BLE disconnected (reason %u).", reason);
+
+  alc::Ble* instance { alc::Ble::GetInstance() };
+  if (instance != nullptr && instance->IsInSetupMode()) {
+    LOG_INF("Rebooting after setup mode disconnect.");
+    sys_reboot(SYS_REBOOT_COLD);
+  }
+}
+
+BT_CONN_CB_DEFINE(reptomon_conn_cb) = {
+  .connected = reptomon_on_connected,
+  .disconnected = reptomon_on_disconnected,
+};
+
+static ssize_t reptomon_config_read(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, void* buf,
+  uint16_t len, uint16_t offset)
+{
+  return alc::Ble::configRead(conn, attr, buf, len, offset);
+}
+
+static ssize_t reptomon_config_write(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, const void* buf,
+  uint16_t len, uint16_t offset, uint8_t flags)
+{
+  return alc::Ble::configWrite(conn, attr, buf, len, offset, flags);
+}
+
+// Static UUID instances to avoid C++ compound-literal temporary issues.
+static struct bt_uuid_128 reptomon_svc_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_SVC_VAL);
+static struct bt_uuid_128 reptomon_config_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_CONFIG_VAL);
+
+BT_GATT_SERVICE_DEFINE(reptomon_svc,
+  BT_GATT_PRIMARY_SERVICE((const struct bt_uuid*)&reptomon_svc_uuid),
+  BT_GATT_CHARACTERISTIC((const struct bt_uuid*)&reptomon_config_uuid,
+    BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+    BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+    reptomon_config_read, reptomon_config_write, nullptr),
+);
+
+} // extern "C"
