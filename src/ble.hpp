@@ -65,11 +65,18 @@ public:
 
   static Ble* GetInstance() { return s_instance; }
 
+  void ResetAuthState();
+
   // GATT callbacks — public for C linkage wrappers.
   static ssize_t configRead(struct bt_conn* conn,
     const struct bt_gatt_attr* attr, void* buf,
     uint16_t len, uint16_t offset);
   static ssize_t configWrite(struct bt_conn* conn,
+    const struct bt_gatt_attr* attr, const void* buf,
+    uint16_t len, uint16_t offset, uint8_t flags);
+
+  // Auth callback — public for C linkage wrapper.
+  static ssize_t authChallengeWrite(struct bt_conn* conn,
     const struct bt_gatt_attr* attr, const void* buf,
     uint16_t len, uint16_t offset, uint8_t flags);
 
@@ -80,10 +87,22 @@ private:
   struct bt_le_ext_adv* m_setup_adv { nullptr };
   bool m_in_setup_mode { false };
 
+  // Auth state.
+  struct bt_conn* m_hub_conn { nullptr };
+  bool m_authenticated { false };
+
+  // Hub window.
+  struct bt_le_ext_adv* m_hub_adv { nullptr };
+  static constexpr uint8_t M_MAX_SENSOR_READINGS { 8 };
+  ClimateReading m_sensor_readings[M_MAX_SENSOR_READINGS] {};
+  uint16_t m_sensor_timestamps[M_MAX_SENSOR_READINGS] {};
+  uint8_t m_sensor_count { 0 };
+
   static Ble* s_instance;
 
   int createBeaconAdv();
   int updateAdvData();
+  int sendSensorData(struct bt_conn* conn);
 };
 
 } // namespace alc

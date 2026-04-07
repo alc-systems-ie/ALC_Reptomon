@@ -5,6 +5,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/reboot.h>
 
+#include <psa/crypto.h>
 #include <string.h>
 
 #include "ble.hpp"
@@ -306,20 +307,198 @@ int Ble::StopSetupMode()
 
 int Ble::StartHubWindow()
 {
-  LOG_INF("Hub window start (stub).");
+  struct bt_le_adv_param param {
+    .id = BT_ID_DEFAULT,
+    .sid = 2,
+    .secondary_max_skip = 0,
+    .options = BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_EXT_ADV | BT_LE_ADV_OPT_USE_IDENTITY,
+    .interval_min = BT_GAP_ADV_FAST_INT_MIN_2,
+    .interval_max = BT_GAP_ADV_FAST_INT_MAX_2,
+    .peer = nullptr,
+  };
+
+  int result { bt_le_ext_adv_create(&param, nullptr, &m_hub_adv) };
+  if (result < 0) {
+    LOG_ERR("Hub adv create failed: %d!", result);
+    return result;
+  }
+
+  static const uint8_t M_FLAGS[] { BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR };
+  const struct bt_data ad[] {
+    BT_DATA(BT_DATA_FLAGS, M_FLAGS, sizeof(M_FLAGS)),
+  };
+
+  // Use device name from config in scan response.
+  const struct bt_data sd[] {
+    BT_DATA(BT_DATA_NAME_COMPLETE, m_config->Get().name,
+      static_cast<uint8_t>(strlen(m_config->Get().name))),
+  };
+
+  result = bt_le_ext_adv_set_data(m_hub_adv, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+  if (result < 0) {
+    LOG_ERR("Hub adv data set failed: %d!", result);
+    return result;
+  }
+
+  // 30-second timeout (3000 × 10ms).
+  struct bt_le_ext_adv_start_param start_param {
+    .timeout = 3000,
+    .num_events = 0,
+  };
+
+  result = bt_le_ext_adv_start(m_hub_adv, &start_param);
+  if (result < 0) {
+    LOG_ERR("Hub adv start failed: %d!", result);
+    return result;
+  }
+
+  LOG_INF("Hub window advertising started (30s).");
   return 0;
 }
 
 int Ble::StopHubWindow()
 {
-  LOG_INF("Hub window stop (stub).");
+  if (m_hub_adv == nullptr) {
+    return 0;
+  }
+
+  bt_le_ext_adv_stop(m_hub_adv);
+  bt_le_ext_adv_delete(m_hub_adv);
+  m_hub_adv = nullptr;
+
+  LOG_INF("Hub window advertising stopped.");
   return 0;
 }
 
 void Ble::SetSensorBuffer(const ClimateReading* readings,
   const uint16_t* timestamps, uint8_t count)
 {
-  LOG_INF("Sensor buffer set: %u readings (stub).", count);
+  m_sensor_count = (count > M_MAX_SENSOR_READINGS) ? M_MAX_SENSOR_READINGS : count;
+  memcpy(m_sensor_readings, readings, m_sensor_count * sizeof(ClimateReading));
+  memcpy(m_sensor_timestamps, timestamps, m_sensor_count * sizeof(uint16_t));
+}
+
+void Ble::ResetAuthState()
+{
+  if (m_hub_conn != nullptr) {
+    bt_conn_unref(m_hub_conn);
+    m_hub_conn = nullptr;
+  }
+  m_authenticated = false;
+}
+
+ssize_t Ble::authChallengeWrite(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, const void* buf,
+  uint16_t len, uint16_t offset, uint8_t flags)
+{
+  if (s_instance == nullptr || s_instance->m_config == nullptr) {
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  constexpr uint16_t M_CHALLENGE_LEN { 32 };
+  if (len != M_CHALLENGE_LEN) {
+    LOG_ERR("Auth challenge: bad length %u, expected %u!", len, M_CHALLENGE_LEN);
+    return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+  }
+
+  const uint8_t* challenge { static_cast<const uint8_t*>(buf) };
+  const DeviceConfig& cfg { s_instance->m_config->Get() };
+
+  // Initialise PSA Crypto (idempotent).
+  psa_status_t status { psa_crypto_init() };
+  if (status != PSA_SUCCESS) {
+    LOG_ERR("PSA crypto init failed: %d!", static_cast<int>(status));
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  // Import hub key as PSA HMAC key.
+  psa_key_attributes_t key_attr = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_usage_flags(&key_attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+  psa_set_key_algorithm(&key_attr, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+  psa_set_key_type(&key_attr, PSA_KEY_TYPE_HMAC);
+  psa_set_key_bits(&key_attr, 256);
+
+  psa_key_id_t key_id;
+  status = psa_import_key(&key_attr, cfg.hub_key, sizeof(cfg.hub_key), &key_id);
+  if (status != PSA_SUCCESS) {
+    LOG_ERR("PSA key import failed: %d!", static_cast<int>(status));
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  // Compute HMAC-SHA256 over the challenge.
+  uint8_t hmac[32];
+  size_t hmac_len;
+  status = psa_mac_compute(key_id, PSA_ALG_HMAC(PSA_ALG_SHA_256),
+    challenge, M_CHALLENGE_LEN, hmac, sizeof(hmac), &hmac_len);
+
+  psa_destroy_key(key_id);
+
+  if (status != PSA_SUCCESS) {
+    LOG_ERR("HMAC compute failed: %d!", static_cast<int>(status));
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  // Build auth response: HMAC (32) + device name (16) + device type (1) = 49 bytes.
+  constexpr uint8_t M_AUTH_RESPONSE_LEN { 49 };
+  uint8_t response[M_AUTH_RESPONSE_LEN];
+  memcpy(response, hmac, 32);
+  memcpy(response + 32, cfg.name, 16);
+  response[48] = M_DEVICE_TYPE_REPTOMON;
+
+  // Send auth response notification.
+  int result { bt_gatt_notify_uuid(conn, BT_UUID_REPTOMON_AUTH_RESPONSE,
+    nullptr, response, sizeof(response)) };
+  if (result < 0) {
+    LOG_ERR("Auth response notify failed: %d!", result);
+    return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+  }
+
+  // Mark as authenticated and store connection reference.
+  s_instance->m_authenticated = true;
+  s_instance->m_hub_conn = bt_conn_ref(conn);
+
+  LOG_INF("Hub authenticated, sending sensor data.");
+
+  // Push buffered sensor readings.
+  s_instance->sendSensorData(conn);
+
+  return len;
+}
+
+int Ble::sendSensorData(struct bt_conn* conn)
+{
+  // Header: reading_count (u8) + sample_interval (u8) = 2 bytes.
+  // Per reading: timestamp_offset (u16) + temp_cx100 (i16) + humidity_pctx100 (u16) + battery_soc (u8) = 7 bytes.
+  constexpr uint8_t M_HEADER_LEN { 2 };
+  constexpr uint8_t M_READING_LEN { 7 };
+  constexpr uint8_t M_SAMPLE_INTERVAL_SECS { 120 };
+
+  uint8_t payload[M_HEADER_LEN + M_READING_LEN * M_MAX_SENSOR_READINGS];
+  uint16_t total_len { static_cast<uint16_t>(M_HEADER_LEN + M_READING_LEN * m_sensor_count) };
+
+  // Header.
+  payload[0] = m_sensor_count;
+  payload[1] = M_SAMPLE_INTERVAL_SECS;
+
+  // Per-reading data.
+  for (uint8_t i { 0 }; i < m_sensor_count; ++i) {
+    uint16_t pos { static_cast<uint16_t>(M_HEADER_LEN + i * M_READING_LEN) };
+
+    memcpy(&payload[pos], &m_sensor_timestamps[i], sizeof(uint16_t));
+    memcpy(&payload[pos + 2], &m_sensor_readings[i].temp_cx100, sizeof(int16_t));
+    memcpy(&payload[pos + 4], &m_sensor_readings[i].humidity_pctx100, sizeof(uint16_t));
+    payload[pos + 6] = 0; // battery_soc — populated by caller if available.
+  }
+
+  int result { bt_gatt_notify_uuid(conn, BT_UUID_REPTOMON_SENSOR_DATA,
+    nullptr, payload, total_len) };
+  if (result < 0) {
+    LOG_ERR("Sensor data notify failed: %d!", result);
+    return result;
+  }
+
+  LOG_INF("Sensor data sent: %u readings, %u bytes.", m_sensor_count, total_len);
+  return 0;
 }
 
 } // namespace alc
@@ -340,7 +519,12 @@ static void reptomon_on_disconnected(struct bt_conn* conn, uint8_t reason)
 {
   LOG_INF("BLE disconnected (reason %u).", reason);
 
+  // Reset auth state.
   alc::Ble* instance { alc::Ble::GetInstance() };
+  if (instance != nullptr) {
+    instance->ResetAuthState();
+  }
+
   if (instance != nullptr && instance->IsInSetupMode()) {
     LOG_INF("Rebooting after setup mode disconnect.");
     sys_reboot(SYS_REBOOT_COLD);
@@ -366,9 +550,19 @@ static ssize_t reptomon_config_write(struct bt_conn* conn,
   return alc::Ble::configWrite(conn, attr, buf, len, offset, flags);
 }
 
+static ssize_t reptomon_auth_challenge_write(struct bt_conn* conn,
+  const struct bt_gatt_attr* attr, const void* buf,
+  uint16_t len, uint16_t offset, uint8_t flags)
+{
+  return alc::Ble::authChallengeWrite(conn, attr, buf, len, offset, flags);
+}
+
 // Static UUID instances to avoid C++ compound-literal temporary issues.
 static struct bt_uuid_128 reptomon_svc_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_SVC_VAL);
 static struct bt_uuid_128 reptomon_config_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_CONFIG_VAL);
+static struct bt_uuid_128 reptomon_auth_challenge_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_AUTH_CHALLENGE_VAL);
+static struct bt_uuid_128 reptomon_auth_response_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_AUTH_RESPONSE_VAL);
+static struct bt_uuid_128 reptomon_sensor_data_uuid = BT_UUID_INIT_128(BT_UUID_REPTOMON_SENSOR_DATA_VAL);
 
 BT_GATT_SERVICE_DEFINE(reptomon_svc,
   BT_GATT_PRIMARY_SERVICE((const struct bt_uuid*)&reptomon_svc_uuid),
@@ -376,6 +570,20 @@ BT_GATT_SERVICE_DEFINE(reptomon_svc,
     BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
     BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
     reptomon_config_read, reptomon_config_write, nullptr),
+  BT_GATT_CHARACTERISTIC((const struct bt_uuid*)&reptomon_auth_challenge_uuid,
+    BT_GATT_CHRC_WRITE,
+    BT_GATT_PERM_WRITE,
+    nullptr, reptomon_auth_challenge_write, nullptr),
+  BT_GATT_CHARACTERISTIC((const struct bt_uuid*)&reptomon_auth_response_uuid,
+    BT_GATT_CHRC_NOTIFY,
+    BT_GATT_PERM_NONE,
+    nullptr, nullptr, nullptr),
+  BT_GATT_CCC(nullptr, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+  BT_GATT_CHARACTERISTIC((const struct bt_uuid*)&reptomon_sensor_data_uuid,
+    BT_GATT_CHRC_NOTIFY,
+    BT_GATT_PERM_NONE,
+    nullptr, nullptr, nullptr),
+  BT_GATT_CCC(nullptr, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 );
 
 } // extern "C"
