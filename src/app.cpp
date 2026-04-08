@@ -31,7 +31,7 @@ int App::Init()
   m_ble.UpdateBeaconPayload(m_latest_climate, m_latest_battery);
 
   LOG_INF("App initialised — beacon active, hub_mode=%d",
-    m_config.Get().hub_mode);
+    static_cast<int>(m_config.Get().hub_mode));
   return 0;
 }
 

@@ -228,7 +228,7 @@ ssize_t Ble::configWrite(struct bt_conn* conn,
   }
 
   LOG_INF("Config updated via BLE: name=\"%s\", hub_mode=%d",
-    cfg.name, cfg.hub_mode);
+    cfg.name, static_cast<int>(cfg.hub_mode));
 
   return len;
 }

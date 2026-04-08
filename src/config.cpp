@@ -68,7 +68,7 @@ int Config::settingsCommit()
 	DeviceConfig& cfg { s_instance->m_config };
 
 	if (s_instance->m_provisioned) {
-		LOG_INF("Config loaded: name=\"%s\", hub_mode=%d", cfg.name, cfg.hub_mode);
+		LOG_INF("Config loaded: name=\"%s\", hub_mode=%d", cfg.name, static_cast<int>(cfg.hub_mode));
 	} else {
 		LOG_INF("No config found — first boot.");
 	}
