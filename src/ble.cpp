@@ -64,7 +64,7 @@ int Ble::createBeaconAdv()
     .id = BT_ID_DEFAULT,
     .sid = 0,
     .secondary_max_skip = 0,
-    .options = BT_LE_ADV_OPT_EXT_ADV | BT_LE_ADV_OPT_USE_IDENTITY,
+    .options = BT_LE_ADV_OPT_USE_IDENTITY,
     .interval_min = M_BEACON_ADV_INTERVAL,
     .interval_max = M_BEACON_ADV_INTERVAL,
     .peer = nullptr,
@@ -241,13 +241,13 @@ int Ble::StartSetupMode()
     return result;
   }
 
-  // Create connectable extended advertising set for setup.
+  // Create connectable advertising set for setup.
+  // Use legacy PDU (no BT_LE_ADV_OPT_EXT_ADV) for maximum phone compatibility.
   struct bt_le_adv_param param {
     .id = BT_ID_DEFAULT,
     .sid = 1,
     .secondary_max_skip = 0,
-    .options = BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_EXT_ADV
-      | BT_LE_ADV_OPT_USE_IDENTITY,
+    .options = BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_USE_IDENTITY,
     .interval_min = BT_GAP_ADV_FAST_INT_MIN_2,
     .interval_max = BT_GAP_ADV_FAST_INT_MAX_2,
     .peer = nullptr,
