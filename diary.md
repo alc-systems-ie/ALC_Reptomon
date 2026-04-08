@@ -65,5 +65,53 @@ Flashed to Thingy:53 and verified with nRF Connect on iPhone:
 - Test button press to re-enter setup mode
 - Test hub mode (requires hub firmware on nRF7002 DK)
 - Power profiling on production hardware (nRF54L05 + nPM2100)
-- Flutter phone app for passive scanning and setup provisioning
 - Production PCB design
+
+## 2026-04-08 — Frieda's Place App and Hardware Debugging
+
+### What we built
+
+**Frieda's Place** — a Flutter iOS app that passively scans for Reptomon BLE beacons and displays decoded sensor data on a jungle-themed dashboard. Two screens: a splash screen with the turtle-leaf logo and "Frieda's Place" branding, and a dashboard showing temperature, humidity, battery, and signal strength in large readable gauges.
+
+The app was designed with a visual companion tool showing mockup options in the browser. We settled on a stacked hero layout with temperature and humidity as equal-weight cards (whole numbers, rounded down) and a compact status bar for battery and signal.
+
+### Firmware fixes from code review
+
+Before starting the app, we addressed findings from a full code review of the firmware:
+
+- **sample_age_s** was never being incremented — now ticks up each second in the advertising payload
+- **Hub window** used a blocking 30-second sleep — replaced with non-blocking 1-second tick loop
+- **Beacon scan response** used hardcoded "Reptomon" — now uses the user-configured device name
+- **Buffer timestamps** were incorrect after ring-buffer shift — fixed with absolute counter
+- **enterSetupMode** didn't stop the hub window — now stops both hub and beacon before entering setup
+
+### Hardware issues encountered
+
+1. **Empty network core** — The Thingy:53 defaults to `empty_net_core` in sysbuild. Added `sysbuild.conf` with `SB_CONFIG_NETCORE_IPC_RADIO=y` to include the BLE controller.
+
+2. **Extended advertising invisible to phones** — `BT_LE_ADV_OPT_EXT_ADV` flag caused extended PDUs that iPhones don't scan by default. Removed the flag — the extended advertising API works with legacy PDU format.
+
+3. **Extended advertising not enabled on controller** — Added `sysbuild/ipc_radio/prj.conf` with `CONFIG_BT_CTLR_ADV_EXT=y` for the net core.
+
+4. **Bool logging garbage** — Zephyr's `%d` reads 4 bytes but `bool` is 1 byte on ARM. Fixed with `static_cast<int>()`.
+
+### App issues encountered
+
+1. **iOS MSD filter** — `MsdFilter(0xFFFF)` in `flutter_blue_plus` prevented iOS from receiving scan results. Removed the filter; the parser validates company ID instead.
+
+2. **Bluetooth not ready** — `startScan` called before iOS Bluetooth manager initialised (`CBManagerStateUnknown`). Fixed by awaiting `BluetoothAdapterState.on` before scanning.
+
+3. **Debug mode restriction** — Flutter debug builds won't launch standalone on iOS. Used `flutter run --release` for standalone testing, `--profile` for debugging.
+
+### End result
+
+Thingy:53 broadcasting live BME688 readings (22°C, 48% RH) → Frieda's Place on iPhone displaying decoded data in real time. Full end-to-end working.
+
+### What's next
+
+- Remove debug logging from scanner before release
+- Test button press to re-enter setup mode
+- Test hub mode with nRF7002 DK
+- Production hardware (nRF54L05 + nPM2100)
+- Production PCB design
+- App Store submission (when ready)
