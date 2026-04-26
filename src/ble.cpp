@@ -30,6 +30,17 @@ constexpr uint8_t M_FW_VERSION { 0x01 }; // v0.1
 // Beacon advertising interval: 1 second (1600 × 0.625ms).
 constexpr uint32_t M_BEACON_ADV_INTERVAL { 1600 };
 
+// BTHome v2 service data UUID (assigned by Bluetooth SIG).
+constexpr uint16_t M_BTHOME_UUID { 0xFCD2 };
+
+// BTHome v2 device-info byte: bits 5-7 = version (010 = v2),
+// bit 2 = trigger-based (0 = regular), bit 0 = encryption (0 = unencrypted).
+constexpr uint8_t M_BTHOME_DEVICE_INFO { 0x40 };
+
+// BTHome object IDs — emitted in ascending order per BTHome v2 spec.
+constexpr uint8_t M_BTHOME_TEMP_ID { 0x02 };
+constexpr uint8_t M_BTHOME_HUM_ID { 0x03 };
+
 // Config characteristic payload — packed for BLE transfer.
 struct __packed ConfigPayload {
   char name[16];
@@ -126,10 +137,10 @@ int Ble::StartBeacon()
   m_beacon_data.sample_age_s = 0;
 
   // BTHome static fields — UUID, device info byte, object IDs.
-  m_bthome_data.uuid = sys_cpu_to_le16(0xFCD2);
-  m_bthome_data.device_info = 0x40;
-  m_bthome_data.temp_id = 0x02;
-  m_bthome_data.hum_id = 0x03;
+  m_bthome_data.uuid = sys_cpu_to_le16(M_BTHOME_UUID);
+  m_bthome_data.device_info = M_BTHOME_DEVICE_INFO;
+  m_bthome_data.temp_id = M_BTHOME_TEMP_ID;
+  m_bthome_data.hum_id = M_BTHOME_HUM_ID;
 
   result = updateAdvData();
   if (result < 0) {
