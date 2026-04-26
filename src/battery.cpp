@@ -28,7 +28,7 @@ int Battery::Init()
 	return 0;
 }
 
-BatteryReading Battery::Read()
+BatteryReading Battery::Read() const
 {
 	BatteryReading reading {
 		.soc_pct = M_FALLBACK_SOC_PCT,
@@ -44,7 +44,7 @@ BatteryReading Battery::Read()
 		FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE,
 		FUEL_GAUGE_VOLTAGE,
 	};
-	union fuel_gauge_prop_val vals[2] {};
+	fuel_gauge_prop_val vals[2] {};
 
 	int result { fuel_gauge_get_props(m_fg, props, vals, ARRAY_SIZE(props)) };
 	if (result < 0) {

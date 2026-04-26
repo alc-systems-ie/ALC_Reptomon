@@ -15,7 +15,7 @@ class Battery
 {
 public:
 	int Init();
-	BatteryReading Read();
+	BatteryReading Read() const;
 
 private:
 	const struct device* m_fg { nullptr };
