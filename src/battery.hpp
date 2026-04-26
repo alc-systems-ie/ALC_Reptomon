@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include <zephyr/device.h>
+
 namespace alc {
 
 struct BatteryReading {
@@ -14,6 +16,9 @@ class Battery
 public:
 	int Init();
 	BatteryReading Read();
+
+private:
+	const struct device* m_fg { nullptr };
 };
 
 } // namespace alc
