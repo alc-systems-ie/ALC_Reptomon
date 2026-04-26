@@ -66,6 +66,16 @@ int Ble::Init()
     return result;
   }
 
+  // Log the BLE identity address so the user can match it from a central
+  // (e.g. a Shelly script's MAC filter). iOS apps cannot see the real
+  // address — Apple anonymises it at the CoreBluetooth layer.
+  bt_addr_le_t addr {};
+  size_t count { 1 };
+  bt_id_get(&addr, &count);
+  char addr_str[BT_ADDR_LE_STR_LEN];
+  bt_addr_le_to_str(&addr, addr_str, sizeof(addr_str));
+  LOG_INF("BLE address: %s", addr_str);
+
   LOG_INF("BLE initialised.");
   return 0;
 }
