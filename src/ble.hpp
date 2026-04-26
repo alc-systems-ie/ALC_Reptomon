@@ -45,6 +45,19 @@ struct __packed BeaconPayload {
   uint8_t sample_age_s;
 };
 
+// BTHome v2 service data (UUID 0xFCD2). Carries temperature and humidity for
+// off-the-shelf BTHome receivers (e.g. Shelly Plug Strip Gen2+ thermostat
+// scripts, Home Assistant). Object IDs are emitted in ascending order as
+// required by the BTHome v2 unencrypted payload format.
+struct __packed BTHomePayload {
+  uint16_t uuid;             // 0xFCD2, little-endian
+  uint8_t  device_info;      // 0x40 = v2, unencrypted, regular trigger
+  uint8_t  temp_id;          // 0x02
+  int16_t  temp_cx100;       // signed, ×0.01 °C
+  uint8_t  hum_id;           // 0x03
+  uint16_t humidity_pctx100; // unsigned, ×0.01 %
+};
+
 class Ble
 {
 public:
@@ -84,6 +97,7 @@ public:
 private:
   struct bt_le_ext_adv* m_beacon_adv { nullptr };
   BeaconPayload m_beacon_data {};
+  BTHomePayload m_bthome_data {};
   Config* m_config { nullptr };
   struct bt_le_ext_adv* m_setup_adv { nullptr };
   bool m_in_setup_mode { false };

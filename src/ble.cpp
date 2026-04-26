@@ -3,6 +3,7 @@
 #include <zephyr/bluetooth/gap.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 
 #include <psa/crypto.h>
@@ -88,6 +89,9 @@ int Ble::updateAdvData()
     BT_DATA(BT_DATA_MANUFACTURER_DATA,
       reinterpret_cast<const uint8_t*>(&m_beacon_data),
       sizeof(m_beacon_data)),
+    BT_DATA(BT_DATA_SVC_DATA16,
+      reinterpret_cast<const uint8_t*>(&m_bthome_data),
+      sizeof(m_bthome_data)),
   };
 
   // Use user-configured name if available, otherwise Kconfig default.
@@ -120,6 +124,12 @@ int Ble::StartBeacon()
   m_beacon_data.device_type = M_DEVICE_TYPE_REPTOMON;
   m_beacon_data.fw_version = M_FW_VERSION;
   m_beacon_data.sample_age_s = 0;
+
+  // BTHome static fields — UUID, device info byte, object IDs.
+  m_bthome_data.uuid = sys_cpu_to_le16(0xFCD2);
+  m_bthome_data.device_info = 0x40;
+  m_bthome_data.temp_id = 0x02;
+  m_bthome_data.hum_id = 0x03;
 
   result = updateAdvData();
   if (result < 0) {
@@ -171,6 +181,11 @@ int Ble::UpdateBeaconPayload(const ClimateReading& climate, const BatteryReading
   m_beacon_data.battery_soc = battery.soc_pct;
   m_beacon_data.battery_mv = battery.voltage_mv;
   m_beacon_data.sample_age_s = 0;
+
+  // Mirror temp + humidity into the BTHome payload. Same scale (×0.01) and
+  // little-endian on-wire — direct copy.
+  m_bthome_data.temp_cx100 = climate.temp_cx100;
+  m_bthome_data.humidity_pctx100 = climate.humidity_pctx100;
 
   return updateAdvData();
 }
