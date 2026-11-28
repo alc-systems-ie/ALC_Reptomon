@@ -175,3 +175,49 @@ Frieda's Place app simultaneously shows live battery percentage that responds to
 - Production hardware (nRF54L05 + nPM2100 — the latter giving proper coulomb-counted fuel gauging instead of the Thingy:53's voltage-curve approximation)
 - Production PCB design
 - App Store submission (when ready)
+
+## 2026-11-28 — Frieda Is Toby: App Renamed, New Icon
+
+### What happened
+
+Frieda turned out to be male, so the tortoise is now Toby and the app is now **Toby's Place**. While we were at it, the app got a proper icon. Until now it still had the default Flutter logo, and the green tortoise was only on the splash screen.
+
+All the work is in `alc_reptomon_app`. The firmware is unchanged: the beacon advertises whatever name was written in setup mode, so nothing on the device mentions Frieda.
+
+### What changed
+
+- **Visible name.** "Toby's Place" now appears on the iOS home screen (`CFBundleDisplayName`), in both iOS Bluetooth permission prompts, on the Android launcher label, in the `MaterialApp` title and on the splash screen ("Toby's" over "PLACE"). The root widget is now `TobysPlaceApp`.
+- **Identifiers deliberately kept.** The bundle ID stays `ie.alcsystems.friedasPlace`, and the Dart package and Android application ID stay `friedas_place`. Renaming them would make iOS treat it as a new app instead of updating the installed one, and nobody ever sees them.
+- **App icon.** It's generated from the tortoise logo screenshot, which is 274 × 224 with a faint grey border. The process:
+  1. Cut out just the tortoise.
+  2. Build a coverage mask from its distance to white.
+  3. Enlarge the mask to fill about 74 % of a 1024 px canvas, then smooth and sharpen its edges.
+  4. Redraw it in the logo's own green (#67A84A) on pure white.
+
+  All 20 iOS and Android sizes were generated from that master, and the source and master are kept in `assets/icon/`.
+
+### Snags encountered
+
+1. **Wrong picture first.** The Happy Place artwork from Lyd's Space was briefly applied as the icon before the tortoise screenshot arrived. **Fix:** regenerated from the tortoise and amended the unpushed commit, so the history only shows the final icon.
+
+2. **Unrelated files swept into the rename commit.** `analysis_options.yaml` (analyzer excludes) and `pubspec.lock` already had uncommitted changes, and `git add -A` picked them up. **Fix:** soft reset and re-commit without them, then commit them separately later as their own change.
+
+3. **Flutter rewrote the iOS project during the release build.** Plugins were moved from CocoaPods to Swift Package Manager (`FlutterGeneratedPluginSwiftPackage`), the Embed Pods Frameworks phase was removed, the scheme gained a "Prepare Flutter Framework" pre-action, and the minimum iOS version went from 13.0 to 15.0. **Fix:** committed on its own, since the installed build depends on it. iOS 15 only excludes devices older than an iPhone 6s.
+
+4. **Debug builds fail from the home screen.** This is the same lesson as Lyd's Space: iOS 14+ won't run a Flutter debug build without a debugger. **Fix:** install with `flutter run --release`.
+
+### End result
+
+Toby's Place is installed on Andy's iPhone 12 as a release build and launches cleanly with the tortoise icon. The repo is pushed to `alc-systems-ie/ALC_Reptomon_App`:
+
+```
+99e246e Rename app to Toby's Place and use tortoise app icon
+6b0333f Exclude platform folders from analysis and refresh pubspec.lock
+b39045a Migrate iOS plugins to Swift Package Manager, target iOS 15
+```
+
+### What's next
+
+- Earlier diary entries and the April design specs and plans in `docs/superpowers/` still say Frieda. They're left as historical record.
+- If the app ever goes to the App Store, decide then whether to change the bundle ID to match the new name. It's free before the first submission and impossible afterwards.
+- Get a higher-resolution tortoise to replace the upscaled icon.
